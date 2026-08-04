@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>Forces Skia Vulkan rendering on Android with built-in atomic bootloop protection.</strong>
+  <strong>Force Vulkan rendering on Android, with bootloop protection built in.</strong>
 </p>
 
 <p align="center">
@@ -20,99 +20,65 @@
 
 ## Overview
 
-SkiaVK changes the default HWUI renderer from OpenGL to Vulkan. This provides smoother UI rendering, reduced animation latency, and better GPU hardware utilization on compatible devices.
+SkiaVK swaps the default HWUI renderer from OpenGL to Vulkan. You get smoother UI, lower animation latency, and better GPU utilization on supported devices.
 
----
 
 ## Why Use SkiaVK?
 
-- **Butter-Smooth UI**: Forces Vulkan rendering for faster animations and less GPU lag.
-- **Fail-Safe Bootloop Guard**: Automatically disables the module after 3 failed boot attempts using safe, atomic file updates.
-- **Easy Recovery**: Re-enable the module and reset the safety counter with a single tap of the **Action** button in your root manager.
-- **Software Vulkan Protection**: Automatically aborts installation on emulators, virtual machines, or devices running software Vulkan renderers (e.g. SwiftShader, Lavapipe) to prevent GUI freezes.
+- **Butter-smooth UI**: Vulkan rendering means faster animations and less GPU lag.
+- **Bootloop guard**: Auto-disables after 3 failed boots using safe atomic file writes.
+- **One-tap recovery**: Re-enable the module and reset the counter via the **Action** button in your root manager.
+- **Software Vulkan protection**: Blocks installation on emulators or devices with software renderers (SwiftShader, Lavapipe) to prevent GUI freezes.
 
----
-
-## Verification
-
-Verified and tested on **Samsung Galaxy S23 (Snapdragon 8 Gen 2)** running KernelSU-Next. Below is the GPUWatch overlay showing the active Vulkan (`skiavk`) rendering pipeline and module status:
+Tested on a **Samsung Galaxy S23 (Snapdragon 8 Gen 2)** with KernelSU-Next. GPUWatch overlay showing active Vulkan (`skiavk`) pipeline:
 
 <p align="center">
-  <img src="s23_verify.webp" alt="Samsung S23 GPUWatch Verification" width="500">
+  <img src="s23_verify.webp" alt="GPUWatch showing SkiaVK active" width="500">
 </p>
 
----
 
 ## Requirements
 
 | Requirement | Details |
 |-------------|---------|
 | Android | 10.0+ (API 29+) |
-| Hardware | Device with Vulkan driver and hardware support |
+| Hardware | Device with hardware Vulkan support |
 | Root | Magisk, KernelSU, or APatch |
 
----
 
-## Installation & Technical Configuration
+## Installation & Configuration
 
-1. Download the latest `SkiaVK.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases).
-2. Install the ZIP file via your root manager's **Modules** tab.
-3. **Reboot** your device to activate.
+1. Grab the latest `SkiaVK.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases).
+2. Flash it through your root manager's **Modules** tab.
+3. **Reboot** to activate.
 
-### Technical Configuration
+### Technical Details
 
-SkiaVK operates via property injection. The core persistent state is maintained in `/data/adb/skia_vulkan/`. 
-- **Log File**: `/data/adb/skia_vulkan/skia_vulkan.log` (overwritten automatically per boot cycle).
-- **Boot State**: `/data/adb/skia_vulkan/boot_state` (tracks the bootloop counter).
+SkiaVK works via property injection. Persistent state lives in `/data/adb/skia_vulkan/`:
+- **Log**: `/data/adb/skia_vulkan/skia_vulkan.log` (overwritten each boot)
+- **Boot state**: `/data/adb/skia_vulkan/boot_state` (bootloop counter)
 
-**Properties Injected (Early Boot):**
-- `debug.hwui.renderer=skiavk` (Default)
+**Injected property (early boot):**
+- `debug.hwui.renderer=skiavk`
 
-#### RenderEngine Opt-In Feature
-You can optionally force the **SurfaceFlinger RenderEngine** backend to also use Vulkan (`debug.renderengine.backend=skiavk`). 
+### RenderEngine (Optional)
+
+You can also force **SurfaceFlinger RenderEngine** to use Vulkan (`debug.renderengine.backend=skiavk`).
 
 > [!WARNING]
-> RenderEngine Vulkan backend is highly experimental on some Android versions/ROMs and might cause UI glitches or screen flickering. Use with caution.
+> RenderEngine Vulkan is experimental on some ROMs and may cause UI glitches or flickering. Use at your own risk.
 
-* **Enable RenderEngine**: 
+* **Enable**:
   ```bash
   su -c "touch /data/adb/skia_vulkan/enable_renderengine"
   ```
-* **Disable RenderEngine**: 
+* **Disable**:
   ```bash
   su -c "rm -f /data/adb/skia_vulkan/enable_renderengine"
   ```
-  *(A device reboot is required to apply the RenderEngine changes)*
-
----
-
-## File Structure
-
-```text
-SkiaVK/
-├── META-INF/
-│   └── com/
-│       └── google/
-│           └── android/
-│               ├── update-binary
-│               └── updater-script
-├── action.sh        # resets bootloop counter (KSU/APatch Action)
-├── customize.sh     # install-time compatibility checks & Vulkan check
-├── module.prop      # module metadata properties
-├── post-fs-data.sh  # early boot property injection & bootloop guard
-├── service.sh       # late boot completion watchdog & override recovery
-├── uninstall.sh     # clean up persistent data on uninstall
-└── util.sh          # shared helper functions & variables
-```
+  *(Reboot required to apply)*
 
 
----
+## License
 
-## Developer, Credits & License
-
-- **Developer**: [dyokism](https://github.com/dyokism)
-- **License**: [MIT](LICENSE)
-- **Credits & Acknowledgements**:
-  - **Vulkan API** by [The Khronos Group](https://www.vulkan.org/)
-  - **Root Managers**: [Magisk](https://github.com/topjohnwu/Magisk), [KernelSU](https://github.com/tiann/KernelSU), and [APatch](https://github.com/bmax121/APatch)
-  - **Samsung GPUWatch** for performance debugging tools
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
