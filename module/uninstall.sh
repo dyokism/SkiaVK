@@ -1,12 +1,3 @@
 #!/system/bin/sh
 
-MODDIR=${0%/*}
-if [ -f "$MODDIR/util.sh" ]; then
-    . "$MODDIR/util.sh"
-else
-    PERSISTENT="/data/adb/skia_vulkan"
-fi
-
-if [ -d "$PERSISTENT" ]; then
-    rm -rf "$PERSISTENT"
-fi
+rm -rf /data/adb/modules_config/skia_vulkan /data/adb/skia_vulkan

@@ -5,80 +5,80 @@
 </p>
 
 <p align="center">
-  <strong>Force Vulkan rendering on Android, with bootloop protection built in.</strong>
+  <strong>Force Vulkan rendering on Android with built-in bootloop protection.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/License-MIT-708090?style=for-the-badge" alt="License">
-  <img src="https://img.shields.io/badge/Android-10.0%2B-78c257?style=for-the-badge&logo=android&logoColor=white" alt="Android">
-  <img src="https://img.shields.io/badge/Version-2.3.3-0078d7?style=for-the-badge&logo=github&logoColor=white" alt="Version">
-  <img src="https://img.shields.io/badge/Root-KSU%20%7C%20APatch%20%7C%20Magisk-e52b20?style=for-the-badge&logo=linux&logoColor=white" alt="Root">
-  <br>
-  <br>
   <a href="README.md">English</a> | <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 ## Overview
 
-SkiaVK swaps the default HWUI renderer from OpenGL to Vulkan. You get smoother UI, lower animation latency, and better GPU utilization on supported devices.
+Android defaults to an OpenGL-backed HWUI pipeline on many builds. SkiaVK switches the HWUI 2D renderer to the Vulkan backend (`skiavk`). This shifts drawing commands to asynchronous GPU queues, reducing frame latency and spreading CPU work across multiple cores.
 
+Detailed pipeline mechanics are documented in [RENDERING_REFERENCE.md](RENDERING_REFERENCE.md).
 
-## Why Use SkiaVK?
+## Features
 
-- **Butter-smooth UI**: Vulkan rendering means faster animations and less GPU lag.
-- **Bootloop guard**: Auto-disables after 3 failed boots using safe atomic file writes.
-- **One-tap recovery**: Re-enable the module and reset the counter via the **Action** button in your root manager.
-- **Software Vulkan protection**: Blocks installation on emulators or devices with software renderers (SwiftShader, Lavapipe) to prevent GUI freezes.
-
-Tested on a **Samsung Galaxy S23 (Snapdragon 8 Gen 2)** with KernelSU-Next. GPUWatch overlay showing active Vulkan (`skiavk`) pipeline:
-
-<p align="center">
-  <img src="s23_verify.webp" alt="GPUWatch showing SkiaVK active" width="500">
-</p>
-
+- Switches the application rendering pipeline to Vulkan for consistent frame pacing.
+- Built-in bootloop safeguard that turns off the module after three failed boots.
+- Manager Action button provides live renderer diagnostics and one-tap recovery.
+- Installer blocks software emulators (SwiftShader, Lavapipe) to prevent interface hangs.
+- Optional multithreaded SurfaceFlinger composition via RenderEngine.
 
 ## Requirements
 
-| Requirement | Details |
-|-------------|---------|
-| Android | 10.0+ (API 29+) |
-| Hardware | Device with hardware Vulkan support |
-| Root | Magisk, KernelSU, or APatch |
+| Component | Minimum Specification |
+| :--- | :--- |
+| Android Version | Android 10 (API 29) or newer |
+| Graphics Driver | Hardware Vulkan HAL driver (`vulkan.*.so`) |
+| Root Environment | Magisk (v20.4+), KernelSU, or APatch |
 
+## Installation
 
-## Installation & Configuration
+1. Download the latest `SkiaVK.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases).
+2. Install through your root manager's **Modules** tab.
+3. Reboot your device.
 
-1. Grab the latest `SkiaVK.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases).
-2. Flash it through your root manager's **Modules** tab.
-3. **Reboot** to activate.
+## Configuration
 
-### Technical Details
+SkiaVK stores its persistent state and runtime files in `/data/adb/modules_config/skia_vulkan/`. Upgrades from earlier versions automatically migrate existing settings from legacy paths.
 
-SkiaVK works via property injection. Persistent state lives in `/data/adb/skia_vulkan/`:
-- **Log**: `/data/adb/skia_vulkan/skia_vulkan.log` (overwritten each boot)
-- **Boot state**: `/data/adb/skia_vulkan/boot_state` (bootloop counter)
+- **Log file**: `/data/adb/modules_config/skia_vulkan/skia_vulkan.log`
+- **State file**: `/data/adb/modules_config/skia_vulkan/boot_state`
 
-**Injected property (early boot):**
-- `debug.hwui.renderer=skiavk`
+The module automatically applies the following property during early boot:
+```properties
+debug.hwui.renderer=skiavk
+```
 
-### RenderEngine (Optional)
+### RenderEngine Opt-in
 
-You can also force **SurfaceFlinger RenderEngine** to use Vulkan (`debug.renderengine.backend=skiavk`).
+You can configure SurfaceFlinger's RenderEngine compositor to use threaded Vulkan (`skiavkthreaded`).
 
 > [!WARNING]
-> RenderEngine Vulkan is experimental on some ROMs and may cause UI glitches or flickering. Use at your own risk.
+> SurfaceFlinger Vulkan composition depends heavily on vendor driver stability. If your driver mismanages image transitions, you may experience display flickering.
 
-* **Enable**:
-  ```bash
-  su -c "touch /data/adb/skia_vulkan/enable_renderengine"
-  ```
-* **Disable**:
-  ```bash
-  su -c "rm -f /data/adb/skia_vulkan/enable_renderengine"
-  ```
-  *(Reboot required to apply)*
+Enable threaded RenderEngine:
+```bash
+su -c "mkdir -p /data/adb/modules_config/skia_vulkan && touch /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
+To use a custom backend such as single-threaded `skiavk`, write the backend name into the configuration file:
+```bash
+su -c "echo skiavk > /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
-## License
+Disable RenderEngine:
+```bash
+su -c "rm -f /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+A reboot is required for RenderEngine modifications to take effect.
+
+## Action Control
+
+You can tap the **Action** button next to SkiaVK in KernelSU, APatch, or compatible Magisk managers at any time:
+
+- **When running normally**: Displays a diagnostic report showing the active HWUI renderer, RenderEngine backend, detected Vulkan HAL library, SoC platform, and Android build.
+- **When bootloop guard trips**: Automatically re-arms the module, clears the crash counter, and prepares the module for reactivation on the next reboot.

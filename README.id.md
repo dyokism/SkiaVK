@@ -5,80 +5,80 @@
 </p>
 
 <p align="center">
-  <strong>Paksa rendering Vulkan di Android, dengan proteksi bootloop bawaan.</strong>
+  <strong>Paksa rendering Vulkan di Android dengan proteksi bootloop otomatis.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Lisensi-MIT-708090?style=for-the-badge" alt="Lisensi">
-  <img src="https://img.shields.io/badge/Android-10.0%2B-78c257?style=for-the-badge&logo=android&logoColor=white" alt="Android">
-  <img src="https://img.shields.io/badge/Versi-2.3.3-0078d7?style=for-the-badge&logo=github&logoColor=white" alt="Versi">
-  <img src="https://img.shields.io/badge/Root-KSU%20%7C%20APatch%20%7C%20Magisk-e52b20?style=for-the-badge&logo=linux&logoColor=white" alt="Root">
-  <br>
-  <br>
   <a href="README.md">English</a> | <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
-## Deskripsi
+## Ringkasan
 
-SkiaVK mengganti renderer bawaan HWUI dari OpenGL ke Vulkan. Hasilnya UI lebih mulus, latensi animasi lebih rendah, dan pemanfaatan GPU lebih optimal di perangkat yang mendukung.
+Banyak sistem Android masih memakai OpenGL sebagai pipeline default HWUI. SkiaVK mengubah backend renderer 2D HWUI ke Vulkan (`skiavk`). Perubahan ini mengalihkan antrean grafis ke GPU secara asinkron, memangkas latensi frame, dan membagi beban CPU ke beberapa core sekaligus.
 
+Penjelasan teknis arsitektur grafis tersedia di [RENDERING_REFERENCE.md](RENDERING_REFERENCE.md).
 
-## Kenapa Pakai SkiaVK?
+## Fitur
 
-- **UI super mulus**: Rendering Vulkan bikin animasi lebih cepat dan minim lag GPU.
-- **Proteksi bootloop**: Otomatis nonaktif setelah 3x gagal boot pakai penulisan file atomic yang aman.
-- **Recovery sekali ketuk**: Aktifkan ulang modul dan reset counter lewat tombol **Action** di root manager.
-- **Proteksi Vulkan software**: Blokir instalasi di emulator atau perangkat dengan renderer software (SwiftShader, Lavapipe) supaya GUI nggak freeze.
-
-Diuji di **Samsung Galaxy S23 (Snapdragon 8 Gen 2)** pakai KernelSU-Next. Overlay GPUWatch menampilkan pipeline Vulkan (`skiavk`) aktif:
-
-<p align="center">
-  <img src="s23_verify.webp" alt="GPUWatch menunjukkan SkiaVK aktif" width="500">
-</p>
-
+- Mengalihkan rendering antarmuka aplikasi ke Vulkan agar frame rate lebih stabil.
+- Proteksi bootloop otomatis yang menonaktifkan modul jika gagal boot tiga kali berturut-turut.
+- Tombol Action di root manager untuk cek diagnostik pipeline grafis dan pemulihan instan.
+- Pengecekan HAL yang memblokir emulator software (SwiftShader, Lavapipe) agar antarmuka tidak macet.
+- Dukungan komposisi SurfaceFlinger multithread lewat opsi RenderEngine.
 
 ## Persyaratan
 
-| Persyaratan | Detail |
-|-------------|--------|
-| Android | 10.0+ (API 29+) |
-| Hardware | Perangkat dengan dukungan Vulkan hardware |
-| Root | Magisk, KernelSU, atau APatch |
+| Komponen | Spesifikasi Minimum |
+| :--- | :--- |
+| Versi Android | Android 10 (API 29) atau lebih baru |
+| Driver Grafis | Driver Vulkan hardware (`vulkan.*.so`) |
+| Manajer Root | Magisk (v20.4+), KernelSU, atau APatch |
 
+## Instalasi
 
-## Instalasi & Konfigurasi
+1. Unduh arsip `SkiaVK.zip` terbaru dari halaman [Releases](https://github.com/dyokism/SkiaVK/releases).
+2. Pasang berkas zip melalui menu **Modules** di root manager.
+3. Muat ulang (reboot) perangkat untuk mengaktifkan pipeline Vulkan.
 
-1. Download `SkiaVK.zip` terbaru dari [Releases](https://github.com/dyokism/SkiaVK/releases).
-2. Flash lewat tab **Modules** di root manager.
-3. **Reboot** untuk mengaktifkan.
+## Konfigurasi
 
-### Detail Teknis
+SkiaVK menyimpan berkas status dan konfigurasinya di `/data/adb/modules_config/skia_vulkan/`. Pembaruan dari versi lawas otomatis memindahkan data dari lokasi lama.
 
-SkiaVK bekerja lewat injeksi properti. Data persisten disimpan di `/data/adb/skia_vulkan/`:
-- **Log**: `/data/adb/skia_vulkan/skia_vulkan.log` (ditimpa setiap boot)
-- **Status boot**: `/data/adb/skia_vulkan/boot_state` (counter bootloop)
+- **Berkas log**: `/data/adb/modules_config/skia_vulkan/skia_vulkan.log`
+- **Berkas status boot**: `/data/adb/modules_config/skia_vulkan/boot_state`
 
-**Properti yang diinjeksi (early boot):**
-- `debug.hwui.renderer=skiavk`
+Modul ini menetapkan properti sistem berikut saat awal boot:
+```properties
+debug.hwui.renderer=skiavk
+```
 
-### RenderEngine (Opsional)
+### Opsi RenderEngine
 
-Kamu juga bisa memaksa **SurfaceFlinger RenderEngine** pakai Vulkan (`debug.renderengine.backend=skiavk`).
+Kamu juga bisa mengatur RenderEngine di SurfaceFlinger agar memakai Vulkan multithread (`skiavkthreaded`).
 
 > [!WARNING]
-> RenderEngine Vulkan masih eksperimental di beberapa ROM dan bisa bikin glitch UI atau layar berkedip. Gunakan dengan risiko sendiri.
+> Komposisi SurfaceFlinger Vulkan sangat bergantung pada kestabilan driver vendor. Jika driver bermasalah menangani transisi gambar, tampilan layar bisa berkedip.
 
-* **Aktifkan**:
-  ```bash
-  su -c "touch /data/adb/skia_vulkan/enable_renderengine"
-  ```
-* **Nonaktifkan**:
-  ```bash
-  su -c "rm -f /data/adb/skia_vulkan/enable_renderengine"
-  ```
-  *(Reboot diperlukan untuk menerapkan)*
+Mengaktifkan RenderEngine multithread:
+```bash
+su -c "mkdir -p /data/adb/modules_config/skia_vulkan && touch /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
+Jika ingin memakai backend khusus seperti `skiavk` single-thread, tulis nama backend ke berkas konfigurasi:
+```bash
+su -c "echo skiavk > /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
-## Lisensi
+Menonaktifkan RenderEngine:
+```bash
+su -c "rm -f /data/adb/modules_config/skia_vulkan/renderengine"
+```
 
-Proyek ini dilisensikan di bawah MIT License. Lihat [LICENSE](LICENSE) untuk detail lengkap.
+Perangkat harus dimuat ulang (reboot) agar setelan RenderEngine aktif.
+
+## Tombol Action
+
+Kamu bisa menekan tombol **Action** pada kartu SkiaVK di KernelSU, APatch, atau Magisk kapan saja:
+
+- **Saat sistem normal**: Menampilkan laporan diagnostik berisi renderer HWUI yang aktif, backend RenderEngine, driver HAL Vulkan yang terdeteksi, chipset SoC, dan versi Android.
+- **Saat proteksi bootloop aktif**: Otomatis mengaktifkan kembali modul, mereset hitungan boot, dan menyiapkan modul agar aktif lagi pada boot berikutnya.

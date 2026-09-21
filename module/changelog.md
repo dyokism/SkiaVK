@@ -1,5 +1,7 @@
-## 2.3.3
-- Fixed a bug where the shared utility could overwrite the module path in some cases.
-- Action button now correctly shows "skiavk+RE" when RenderEngine mode is active.
-
-Please submit any issues or feature requests to the [GitHub repository](https://github.com/dyokism/SkiaVK), thanks!
+## 2.4.0
+- Standardized persistent configuration path to `/data/adb/modules_config/skia_vulkan` with automatic migration from legacy `/data/adb/skia_vulkan`.
+- Default RenderEngine backend upgraded to `skiavkthreaded`, with support for custom backends.
+- Action button evolved into a live graphics diagnostic tool and bootloop recovery utility.
+- Refined Vulkan hardware driver detection across vendor/odm/egl/system HALs and filtered software renderers.
+- Enhanced boot timeout handling to cleanly disarm bootloop guard.
+- Resolved ShellCheck SC2155/SC2046 and optimized Ash parameter expansions.

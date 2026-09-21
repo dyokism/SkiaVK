@@ -14,15 +14,16 @@ trap cleanup EXIT
 
 # Wrap execution in a function because sourcing files in some root managers can cause premature exits.
 run_post_fs_data() {
-    mkdir -p "$PERSISTENT" 2>/dev/null
-    chmod 700 "$PERSISTENT" 2>/dev/null
+    [ -f "$MODDIR/disable" ] && return 0
+    [ -f "$TRIPPED_FILE" ] && return 0
 
-    echo "=== SkiaVK Boot Log ===" > "$LOG_FILE"
+    ensure_dir
+    echo "=== SkiaVK Boot Log ===" > "$LOG_FILE" 2>/dev/null
     log_info "early boot: post-fs-data.sh started."
 
-    if [ ! -x "$RESETPROP" ] && ! command -v "$RESETPROP" >/dev/null 2>&1; then
+    if ! has_resetprop; then
         log_err "resetprop binary not found in PATH or standard directories."
-        update_description "[ERROR!][WARNING!] NO RESETPROP AAHHHhhHH"
+        update_description "status: error (resetprop missing)"
         return 1
     fi
 
@@ -48,41 +49,44 @@ run_post_fs_data() {
     fi
 
     COMPLETED_FLAG=0
-    write_state "$BOOT_COUNTER" "$COMPLETED_FLAG"
+    write_state "$BOOT_COUNTER" "$COMPLETED_FLAG" "normal"
     log_info "boot counter: ${BOOT_COUNTER}/3"
 
     # Limit to 3 failed boots to prevent permanent soft-bricks.
     if [ "$BOOT_COUNTER" -ge 3 ]; then
         log_err "Bootloop detected! Disabling module."
+        write_state 0 1 "tripped"
+        touch "$TRIPPED_FILE" 2>/dev/null
         touch "$MODDIR/disable"
-        write_state 0 1
-        update_description "Bootloop guard triggered! Please re-enable me :("
+        update_description "status: disabled (bootloop guard triggered)"
         return 0
     fi
 
-    log_info "applying debug.hwui.renderer=skiavk via $RESETPROP -n"
-    "$RESETPROP" -n debug.hwui.renderer skiavk
+    log_info "applying debug.hwui.renderer=skiavk via resetprop_cmd -n"
+    resetprop_cmd -n debug.hwui.renderer skiavk
 
-    if [ -f "$PERSISTENT/enable_renderengine" ]; then
-        log_info "opt-in found, applying debug.renderengine.backend=skiavk"
-        "$RESETPROP" -n debug.renderengine.backend skiavk
+    local RE_BACKEND
+    RE_BACKEND=$(get_renderengine_backend)
+    if [ -n "$RE_BACKEND" ]; then
+        log_info "opt-in found, applying debug.renderengine.backend=$RE_BACKEND"
+        resetprop_cmd -n debug.renderengine.backend "$RE_BACKEND"
     fi
 
     # getprop reads from property_service cache which can be stale during early boot.
     local VERIFIED_RENDERER
-    VERIFIED_RENDERER=$("$RESETPROP" debug.hwui.renderer 2>/dev/null)
+    VERIFIED_RENDERER=$(resetprop_cmd debug.hwui.renderer 2>/dev/null)
     VERIFIED_RENDERER="${VERIFIED_RENDERER%%[[:cntrl:]]}"
     
     if [ "$VERIFIED_RENDERER" = "skiavk" ]; then
         log_info "successfully applied skiavk (early boot)"
-        if [ -f "$PERSISTENT/enable_renderengine" ]; then
-            update_description "status: active (skiavk+RE) | bootloop guard: armed (${BOOT_COUNTER}/3)"
+        if [ -n "$RE_BACKEND" ]; then
+            update_description "status: active (skiavk+RE) | guard: armed (${BOOT_COUNTER}/3)"
         else
-            update_description "status: active (skiavk) | bootloop guard: armed (${BOOT_COUNTER}/3)"
+            update_description "status: active (skiavk) | guard: armed (${BOOT_COUNTER}/3)"
         fi
     else
         log_err "failed to apply skiavk (early boot)"
-        update_description "failed to apply skiavk renderer :("
+        update_description "status: failed to apply skiavk"
     fi
 }
 
