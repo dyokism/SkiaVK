@@ -1,91 +1,110 @@
 #!/system/bin/sh
-# shellcheck disable=SC3043
+# shellcheck disable=SC3043,SC1091
 
-MODDIR=${0%/*}
+MODDIR="${0%/*}"
 . "$MODDIR/util.sh"
 
 cleanup() {
     local exit_code=$?
     if [ "$exit_code" -ne 0 ]; then
-        log_err "post-fs-data.sh failed with exit code $exit_code"
+        log_error "post-fs-data.sh failed with exit code $exit_code"
     fi
 }
 trap cleanup EXIT
 
-# Wrap execution in a function because sourcing files in some root managers can cause premature exits.
 run_post_fs_data() {
     [ -f "$MODDIR/disable" ] && return 0
     [ -f "$TRIPPED_FILE" ] && return 0
 
-    ensure_dir
-    echo "=== SkiaVK Boot Log ===" > "$LOG_FILE" 2>/dev/null
+    setup_persistent_storage
+    # Clears orphaned lock directories left behind if an earlier session suffered an ungraceful hardware panic.
+    rm -rf "$LOCK_DIR" 2>/dev/null
     log_info "early boot: post-fs-data.sh started."
 
-    if ! has_resetprop; then
-        log_err "resetprop binary not found in PATH or standard directories."
+    # Preserves modern Android 15/16 Skia Graphite without forcing legacy Ganesh downgrade.
+    if [ "$(getprop debug.hwui.renderer 2>/dev/null)" = "skiagraphite" ]; then
+        log_info "Skia Graphite active; skipping legacy skiavk injection."
+        update_description "status: active (Skia Graphite)"
+        return 0
+    fi
+
+    if ! resolve_resetprop; then
+        log_error "resetprop binary not found in PATH or standard root directories."
         update_description "status: error (resetprop missing)"
         return 1
     fi
 
-    local BOOT_COUNTER=0
-    local COMPLETED_FLAG=1
+    local boot_counter=0
+    local completed_flag=1
+
     if [ -f "$STATE_FILE" ]; then
-        # Avoid subshell forks during early init phase where timing is critical.
-        while IFS= read -r line; do
+        # Subshell forks are avoided here to minimize process overhead during early init.
+        while IFS= read -r line || [ -n "$line" ]; do
             case "$line" in
-                BOOT_COUNTER=*) BOOT_COUNTER="${line#*=}" ;;
-                COMPLETED_FLAG=*) COMPLETED_FLAG="${line#*=}" ;;
+                BOOT_COUNTER=*) boot_counter="${line#*=}" ;;
+                COMPLETED_FLAG=*) completed_flag="${line#*=}" ;;
             esac
         done < "$STATE_FILE"
-        
-        case "$BOOT_COUNTER" in ''|*[!0-9]*) BOOT_COUNTER=0 ;; esac
-        case "$COMPLETED_FLAG" in ''|*[!0-9]*) COMPLETED_FLAG=0 ;; esac
+
+        case "$boot_counter" in ''|*[!0-9]*) boot_counter=0 ;; esac
+        case "$completed_flag" in ''|*[!0-9]*) completed_flag=0 ;; esac
     fi
 
-    if [ "$COMPLETED_FLAG" -ne 1 ]; then
-        BOOT_COUNTER=$((BOOT_COUNTER + 1))
+    if [ "$completed_flag" -ne 1 ]; then
+        boot_counter=$((boot_counter + 1))
     else
-        BOOT_COUNTER=0
+        boot_counter=0
     fi
 
-    COMPLETED_FLAG=0
-    write_state "$BOOT_COUNTER" "$COMPLETED_FLAG" "normal"
-    log_info "boot counter: ${BOOT_COUNTER}/3"
+    write_state "$boot_counter" 0 "normal"
+    log_info "boot counter: ${boot_counter}/3"
 
-    # Limit to 3 failed boots to prevent permanent soft-bricks.
-    if [ "$BOOT_COUNTER" -ge 3 ]; then
-        log_err "Bootloop detected! Disabling module."
+    # Caps failed boots at 3 strikes so users recover without manual fastboot/recovery intervention.
+    if [ "$boot_counter" -ge 3 ]; then
+        log_error "Bootloop detected! Guard triggered. Disabling module."
         write_state 0 1 "tripped"
         touch "$TRIPPED_FILE" 2>/dev/null
-        touch "$MODDIR/disable"
+        touch "$MODDIR/disable" 2>/dev/null
         update_description "status: disabled (bootloop guard triggered)"
         return 0
     fi
 
+    # Purges stale OpenGL pipeline caches once on install to prevent Adreno vkCreatePipelineCache SEGV_ACCERR.
+    if [ ! -f "$PERSISTENT/.cache_purged" ]; then
+        find /data/user_de /data/data -type f \( -path "*/cache/*" -o -path "*/code_cache/*" \) \( -name "*shader*" -o -name "*pipeline*" \) ! -name "*.so" ! -name "*.pb" ! -name "*.apk" -delete >/dev/null 2>&1
+        touch "$PERSISTENT/.cache_purged" 2>/dev/null
+        log_info "purged stale shader/pipeline caches for clean Vulkan transition."
+    fi
+
+    # -n bypasses init property_service IPC socket to prevent circular deadlocks during early boot.
     log_info "applying debug.hwui.renderer=skiavk via resetprop_cmd -n"
     resetprop_cmd -n debug.hwui.renderer skiavk
 
-    local RE_BACKEND
-    RE_BACKEND=$(get_renderengine_backend)
-    if [ -n "$RE_BACKEND" ]; then
-        log_info "opt-in found, applying debug.renderengine.backend=$RE_BACKEND"
-        resetprop_cmd -n debug.renderengine.backend "$RE_BACKEND"
+    local re_backend
+    re_backend=$(get_renderengine_backend)
+    if [ -n "$re_backend" ]; then
+        log_info "opt-in detected, applying debug.renderengine.backend=$re_backend via resetprop_cmd -n"
+        resetprop_cmd -n debug.renderengine.backend "$re_backend"
+        # Enforces GPU backpressure to prevent latch-unsignaled buffer race conditions and screen flickering.
+        resetprop_cmd -n debug.sf.latch_unsignaled 0
+        resetprop_cmd -n debug.sf.enable_gl_backpressure 1
+        resetprop_cmd -n debug.sf.disable_backpressure 0
     fi
 
-    # getprop reads from property_service cache which can be stale during early boot.
-    local VERIFIED_RENDERER
-    VERIFIED_RENDERER=$(resetprop_cmd debug.hwui.renderer 2>/dev/null)
-    VERIFIED_RENDERER="${VERIFIED_RENDERER%%[[:cntrl:]]}"
-    
-    if [ "$VERIFIED_RENDERER" = "skiavk" ]; then
+    # getprop reads from property_service cache which can be stale before init signals boot milestones.
+    local verified_renderer
+    verified_renderer=$(resetprop_cmd debug.hwui.renderer 2>/dev/null)
+    verified_renderer="${verified_renderer%%[[:cntrl:]]}"
+
+    if [ "$verified_renderer" = "skiavk" ]; then
         log_info "successfully applied skiavk (early boot)"
-        if [ -n "$RE_BACKEND" ]; then
-            update_description "status: active (skiavk+RE) | guard: armed (${BOOT_COUNTER}/3)"
+        if [ -n "$re_backend" ]; then
+            update_description "status: active (skiavk+RE) | guard: armed (${boot_counter}/3)"
         else
-            update_description "status: active (skiavk) | guard: armed (${BOOT_COUNTER}/3)"
+            update_description "status: active (skiavk) | guard: armed (${boot_counter}/3)"
         fi
     else
-        log_err "failed to apply skiavk (early boot)"
+        log_error "failed to apply skiavk (early boot)"
         update_description "status: failed to apply skiavk"
     fi
 }
