@@ -73,7 +73,7 @@ jobs:
         run: shellcheck -s sh -e SC1091,SC2034,SC2154 module/*.sh module/scripts/*.sh
 
       - name: Package Flashable ZIP
-        run: (cd module && zip -r -9 "../${{ steps.meta.outputs.zip_name }}" . -x '*.git*' '.DS_Store' '__MACOSX/*')
+        run: (cd module && zip -r -9 "../${{ steps.meta.outputs.zip_name }}" . -x '*.git*' '.DS_Store' '__MACOSX/*' 'update.json')
 
       - name: Generate update.json
         run: |

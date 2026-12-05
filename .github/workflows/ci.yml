@@ -31,6 +31,6 @@ jobs:
       - name: Package & Verify Archive Layout
         run: |
           mkdir -p dist
-          (cd module && zip -r -9 ../dist/test.zip . -x '*.git*' '.DS_Store' '__MACOSX/*')
+          (cd module && zip -r -9 ../dist/test.zip . -x '*.git*' '.DS_Store' '__MACOSX/*' 'update.json'))
           unzip -l dist/test.zip | grep -q 'module.prop'
           unzip -l dist/test.zip | grep -q 'webroot/index.html'

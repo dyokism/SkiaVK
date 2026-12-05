@@ -19,7 +19,7 @@ validate:
 zip: webui
 	mkdir -p dist
 	rm -f $(ZIP_OUT)
-	cd module && zip -r -9 ../$(ZIP_OUT) . -x '*.git*' '.DS_Store' '__MACOSX/*'
+	cd module && zip -r -9 ../$(ZIP_OUT) . -x '*.git*' '.DS_Store' '__MACOSX/*' 'update.json'
 	bash /home/kodyy/Projects/.agents/skills/module-creator/scripts/validate.sh $(ZIP_OUT)
 
 clean:
