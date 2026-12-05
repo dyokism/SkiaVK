@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install CI Tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck zip
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build WebUI
+        working-directory: webui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Lint Shell Scripts
+        run: shellcheck -s sh -e SC1091,SC2034,SC2154 module/*.sh module/scripts/*.sh
+
+      - name: Package & Verify Archive Layout
+        run: |
+          mkdir -p dist
+          (cd module && zip -r -9 ../dist/test.zip . -x '*.git*' '.DS_Store' '__MACOSX/*')
+          unzip -l dist/test.zip | grep -q 'module.prop'
+          unzip -l dist/test.zip | grep -q 'webroot/index.html'

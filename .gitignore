@@ -1,2 +1,7 @@
 *.zip
+*.sha256
 AGENTS.md
+dist/
+module/webroot/
+webui/node_modules/
+.taste-skill/

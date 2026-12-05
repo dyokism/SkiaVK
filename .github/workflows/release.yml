@@ -1,0 +1,110 @@
+name: Build and Release Module
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install CI Tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck zip
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Compile WebUI into module/webroot
+        working-directory: webui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Stamp module.prop & Resolve Metadata
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          MOD_ID="$(grep -m1 '^id=' module/module.prop | cut -d= -f2- | tr -d '\r')"
+          RAW_VC="$(grep -m1 '^versionCode=' module/module.prop | cut -d= -f2- | tr -d '\r')"
+          case "$RAW_VC" in ''|*[!0-9]*) RAW_VC=400 ;; esac
+          RAW_VER="$(grep -m1 '^version=' module/module.prop | cut -d= -f2- | tr -d '\r')"
+          VERSION="${TAG:-$RAW_VER}"
+          CLEAN_VER="${VERSION#v}"
+          VERSION_CODE="$RAW_VC"
+          if printf '%s' "$CLEAN_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            IFS='.' read -r V_MAJ V_MIN V_PAT <<EOF
+          $CLEAN_VER
+          EOF
+            V_MAJ="$(printf '%s' "$V_MAJ" | tr -d ' ')"
+            SEMVER_VC=$(( V_MAJ * 100 + V_MIN * 10 + V_PAT ))
+            [ "$SEMVER_VC" -gt "$VERSION_CODE" ] && VERSION_CODE="$SEMVER_VC"
+          fi
+
+          tmp="$(mktemp)"
+          awk -v ver="${VERSION}" \
+              -v vc="${VERSION_CODE}" \
+              -v ujson="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update.json" '
+            BEGIN { has_u=0 }
+            /^version=/     { print "version=" ver; next }
+            /^versionCode=/ { print "versionCode=" vc; next }
+            /^updateJson=/  { print "updateJson=" ujson; has_u=1; next }
+            { print }
+            END { if (!has_u) print "updateJson=" ujson }
+          ' module/module.prop > "$tmp"
+          mv -f "$tmp" module/module.prop
+
+          ZIP_NAME="SkiaVK-${VERSION}.zip"
+          echo "mod_id=${MOD_ID}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Lint Shell Scripts
+        run: shellcheck -s sh -e SC1091,SC2034,SC2154 module/*.sh module/scripts/*.sh
+
+      - name: Package Flashable ZIP
+        run: (cd module && zip -r -9 "../${{ steps.meta.outputs.zip_name }}" . -x '*.git*' '.DS_Store' '__MACOSX/*')
+
+      - name: Generate update.json
+        run: |
+          TAG="${{ steps.meta.outputs.version }}"
+          ZIP_NAME="${{ steps.meta.outputs.zip_name }}"
+          cat > update.json <<EOF
+          {
+            "version": "${TAG}",
+            "versionCode": ${{ steps.meta.outputs.version_code }},
+            "zipUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ZIP_NAME}",
+            "changelog": "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/CHANGELOG.md"
+          }
+          EOF
+
+      - name: Extract Release Notes
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="${{ steps.meta.outputs.version }}" '
+              /^## \[/ { if (found) exit; if (index($0, "[" tag "]")) { found=1; next } }
+              found { print }
+            ' CHANGELOG.md > release_notes.md
+          fi
+          [ -s release_notes.md ] || echo "Automated release ${{ steps.meta.outputs.version }}" > release_notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SkiaVK ${{ steps.meta.outputs.version }}
+          files: |
+            ${{ steps.meta.outputs.zip_name }}
+            update.json
+          body_path: release_notes.md
+          draft: false
+          prerelease: false

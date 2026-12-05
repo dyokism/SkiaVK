@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-app="true">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <title>SkiaVK</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('skiavk_theme_mode') || 'auto';
+          var resolved =
+            mode === 'auto'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : mode;
+          document.documentElement.dataset.themeMode = mode;
+          document.documentElement.dataset.themeResolved = resolved;
+          document.documentElement.style.colorScheme = resolved;
+          var raw = localStorage.getItem('skiavk_palette_' + resolved);
+          if (raw) {
+            var vars = JSON.parse(raw);
+            for (var k in vars) {
+              if (Object.prototype.hasOwnProperty.call(vars, k) && vars[k]) {
+                document.documentElement.style.setProperty(k, vars[k]);
+              }
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

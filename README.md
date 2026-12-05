@@ -1,127 +1,107 @@
 # SkiaVK
 
 <p align="center">
-  <img src="vulkan.webp" alt="SkiaVK Logo" width="600">
+  <img src="vulkan.webp" alt="SkiaVK banner" width="600">
 </p>
 
 <p align="center">
-  <strong>Force Vulkan 2D hardware rendering on Android with built-in bootloop protection.</strong>
+  <strong>Switch Android's 2D hardware UI pipeline to Vulkan with a Material You 3 WebUI and a 3-strike bootloop guard.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/License-MIT-c0392b?style=for-the-badge" alt="License">
-  <img src="https://img.shields.io/badge/Android-10.0%2B-d32f2f?style=for-the-badge&logo=android&logoColor=white" alt="Android">
-  <img src="https://img.shields.io/badge/Version-3.0.0-b71c1c?style=for-the-badge&logo=github&logoColor=white" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v4.0.0-b71c1c?style=for-the-badge&logo=github&logoColor=white" alt="Version">
+  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-d32f2f?style=for-the-badge&logo=android&logoColor=white" alt="Android">
+  <img src="https://img.shields.io/badge/WebUI-Material%20You%203-9a3412?style=for-the-badge" alt="WebUI">
   <img src="https://img.shields.io/badge/Root-KSU%20%7C%20APatch%20%7C%20Magisk-880e4f?style=for-the-badge&logo=linux&logoColor=white" alt="Root">
+  <img src="https://img.shields.io/badge/License-MIT-4b5563?style=for-the-badge" alt="License">
 </p>
 
-## Overview
+## Why this exists
 
-SkiaVK is a root module that switches Android's 2D application rendering pipeline from legacy OpenGL to Vulkan (`skiavk`).
+Many Android vendor builds still ship with `debug.hwui.renderer` set to OpenGL (`skiagl`), even on chips with mature Vulkan drivers. Switching 2D app rendering to `skiavk` moves UI draw submission onto hardware Vulkan queues and cuts frame-pacing stutter during heavy list scrolling. Doing that by hand with raw `system.prop` edits has an obvious catch: one bad vendor OTA or broken shader cache can leave the phone stuck on the boot animation.
 
-SkiaVK started because too many vendor ROMs default to outdated OpenGL pipelines that stutter during rapid UI scrolling and leave GPU compute queues idle. Manual property tweaks often caused bootloops whenever an unstable vendor update dropped. This v3.0 rewrite brings deterministic boot-safety guards, atomic state concurrency, and kernel pipe buffer protection. You flash it once, reboot, and your interface renders through Vulkan without manual babying.
+SkiaVK wraps those property overrides in an early-boot guard and gives you a live Material You 3 WebUI to control them. Flash it once and reboot. If three consecutive boots ever fail to reach `sys.boot_completed=1`, the module disarms itself automatically so Android boots cleanly on the next try.
 
+## WebUI preview
 
-## Why Use SkiaVK?
+<p align="center">
+  <img src="assets/webui-home.webp" alt="SkiaVK WebUI Home tab" width="31%">
+  <img src="assets/webui-pipeline.webp" alt="SkiaVK WebUI Pipeline tab" width="31%">
+  <img src="assets/webui-logs.webp" alt="SkiaVK WebUI Logs tab" width="31%">
+</p>
 
-- **Asynchronous GPU queue submission**: Moves 2D UI drawing commands off the main thread onto dedicated hardware Vulkan queues, reducing frame pacing jitter and smoothing app scrolling.
-- **SurfaceFlinger anti-flicker synchronization**: Automatically enforces GPU backpressure (`debug.sf.enable_gl_backpressure=1`, `debug.sf.latch_unsignaled=0`, `debug.sf.disable_backpressure=0`) when RenderEngine is active, preventing frame latching race conditions.
-- **Automated shader cache sanitization**: Purges stale OpenGL pipeline caches from application cache trees on install, guarding against Qualcomm Adreno deserialization faults without touching app libraries.
-- **Fail-safe 3-strike bootloop guard**: Monitors boot progress automatically. If your device fails to reach boot completion three times consecutively, the module disarms itself and disables property injection so your device recovers cleanly.
-- **Zero kernel pipe deadlock risk**: Isolates heavy forensic traces into physical disk files, keeping manager UI terminal output strictly bounded and responsive.
-- **Atomic VFS concurrency locking**: Uses POSIX directory locks during early boot and action runs to prevent corrupt state files if the phone hard-reboots.
-- **Pre-flight emulator blacklist**: Detects and aborts installation immediately on software CPU emulators like SwiftShader or Lavapipe, preventing severe UI freezes.
-- **Live graphics diagnostic card**: Displays active renderer backends, HAL driver names, and guard strike status in an aligned terminal card via your root manager's Action button.
+The WebUI pulls your wallpaper's Monet seed color directly from Android settings to build matching dark and light palettes, caches telemetry locally for instant startup, and coalesces rapid toggle taps into atomic background writes.
 
+## Installation and daily use
 
-## How to Use
+1. Grab `SkiaVK-v4.0.0.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases/latest).
+2. Install the archive in KernelSU, APatch, MMRL, or Magisk (KernelSU 4.x activates the WebUI immediately via `hotinstall.sh` without waiting for a reboot).
+3. Open **SkiaVK** from your root manager's **WebUI** button to pick your pipeline settings, then reboot so early `init` picks up the new properties.
 
-### 1. Installation
-* Download `SkiaVK.zip` from [Releases](https://github.com/dyokism/SkiaVK/releases).
-* Flash the archive using your root manager (KernelSU, APatch, or Magisk).
-* **Reboot** your device to activate Vulkan pipeline injection.
+If you use Magisk without a built-in WebUI host, tapping the **Action** button automatically launches `KsuWebUIStandalone` (`io.github.a13e300.ksuwebui`) or `WebUI-X` (`com.dergoogler.mmrl.wx`) when either app is installed. Without a standalone viewer, Action prints a live status summary in the terminal, resets the bootloop guard if it ever tripped, and holds the sheet open for four seconds so it doesn't vanish before you read it.
 
-### 2. Live Graphics Diagnostics & Action Button
-Tap the **Action** button next to SkiaVK inside KernelSU, APatch, or compatible Magisk managers to inspect your graphics stack in real time.
+## Pipeline modes and trade-offs
 
-SkiaVK displays an aligned summary card directly in your manager terminal:
+Inside the **Pipeline** tab (or via `skiavk-ctl.sh`), you control three settings:
 
-```text
-SkiaVK
-version      : (your version)
-renderer     : skiavk
-renderengine : skiavkthreaded
-driver       : vulkan.adreno.so
-platform     : kalama (API 36)
-manager      : KernelSU
-guard        : normal (0/3)
-```
-
-If unstable vendor drivers ever trip the bootloop safeguard, tapping Action resets the crash counter, re-enables the module, and displays recovery confirmation below the report.
-
-### 3. Monitoring Status and Logs
-* **Live status**: Check the SkiaVK module description inside KernelSU, APatch, or Magisk. It dynamically updates during boot milestones (e.g. `status: active (skiavk+RE) | boot: normal`).
-* **Live log streaming**:
-  ```sh
-  su -c tail -f /data/adb/modules_config/skia_vulkan/skia_vulkan.log
-  ```
-* **Kernel ring buffer**:
-  ```sh
-  su -c dmesg | grep skia_vulkan
-  ```
-* **Full diagnostic report**:
-  ```sh
-  su -c cat /data/adb/modules_config/skia_vulkan/diagnostics.txt
-  ```
-
-### 4. Optional RenderEngine Vulkan Composition
-SurfaceFlinger can also compose system display layers using multithreaded Vulkan (`skiavkthreaded`). Because compositor stability depends on your vendor driver's handling of image memory transitions, it remains an explicit opt-in. When enabled, SkiaVK automatically enforces anti-flicker synchronization guards (`debug.sf.latch_unsignaled=0`, `debug.sf.enable_gl_backpressure=1`, `debug.sf.disable_backpressure=0`) to prevent fence race conditions.
+| Setting | Modes | Notes |
+|---|---|---|
+| Application HWUI | `skiavk`, `skiagl`, `default` | Injects `debug.hwui.renderer` during `post-fs-data`. `default` leaves your ROM's stock property untouched. |
+| SurfaceFlinger RenderEngine | `off`, `skiavkthreaded`, `skiavk` | Controls `debug.renderengine.backend`. Leave `off` (Default) unless you want to test Vulkan layer composition; ROMs that already run native Skia `graphite` keep it intact when `off` is selected. |
+| Fence backpressure sync | `1` (On), `0` (Off) | Sets `debug.sf.latch_unsignaled=0`, `debug.sf.enable_gl_backpressure=1`, and `debug.sf.disable_backpressure=0` whenever a RenderEngine override is active. |
 
 > [!WARNING]
-> If your vendor graphics driver mismanages image transitions, SurfaceFlinger Vulkan composition can cause display flickering.
+> SurfaceFlinger Vulkan composition (`skiavkthreaded` or `skiavk`) depends on how your vendor GPU driver handles fence transitions. Some drivers flicker during screen rotation or overlays; switch RenderEngine back to **Default** (`off`) and reboot if you see artifacts.
 
-* Enable threaded RenderEngine:
-  ```bash
-  su -c "mkdir -p /data/adb/modules_config/skia_vulkan && touch /data/adb/modules_config/skia_vulkan/renderengine"
-  ```
-* Set single-threaded Vulkan:
-  ```bash
-  su -c "echo skiavk > /data/adb/modules_config/skia_vulkan/renderengine"
-  ```
-* Disable RenderEngine and revert to default composition:
-  ```bash
-  su -c "rm -f /data/adb/modules_config/skia_vulkan/renderengine"
-  ```
-Reboot after modifying RenderEngine settings.
+## Command-line control (`skiavk-ctl.sh`)
 
+Every WebUI action calls `/data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh`, so you can script or inspect everything over `adb shell` as root:
 
-## Technical Details
+```sh
+# Print live telemetry and saved config as single-line JSON
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh status"
 
-### Early-Boot Memory Injection (`post-fs-data.sh`)
-* **Init IPC bypass**: Uses `resetprop -n` exclusively to mutate system property memory blocks directly. This avoids triggering Android init's property_service socket, eliminating circular deadlocks during early boot milestones.
-* **Failsafe strike counter**: Records monotonic boot milestones before system server initialization. If `sys.boot_completed` is not confirmed within three attempts, the module flags itself tripped and stops injecting properties.
-* **Scoped cache sanitization**: Purges stale shader and pipeline caches strictly within `cache/` and `code_cache/` trees, protecting application binaries while preventing Adreno pipeline cache faults.
+# Update config: set-config <skiavk|skiagl|default> <off|skiavkthreaded|skiavk> <0|1>
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh set-config skiavk off 1"
 
-### Late-Boot Verification & Vendor Override Defense (`service.sh`)
-* **Vendor override mitigation**: Polls `sys.boot_completed` with a 120-second timeout. Once boot finishes, it audits `debug.hwui.renderer` to catch and correct aggressive OEM scripts that try reverting the renderer back to OpenGL.
-* **Crash buffer watchdog**: Scans `logcat -b crash` for `VK_ERROR_DEVICE_LOST` or Qualcomm compiler faults, reverting immediately to `skiagl` if driver initialization fails.
-* **Clean guard disarm**: Releases bootloop tracking and updates the module badge to normal status once the system reaches a stable state.
+# Purge stale app shader/pipeline caches (requires sys.boot_completed=1)
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh purge-cache"
 
-### POSIX Concurrency & Pipe Safety (`util.sh` & `action.sh`)
-* **Atomic VFS locking**: Standard Toybox and Ash environments lack `flock`. SkiaVK implements directory-level mutual exclusion using `mkdir`, guaranteed atomic at the Linux VFS layer, with automatic stale-lock recovery.
-* **Kernel pipe buffer guard**: Linux standard pipe buffers are capped at 64KB. Unbuffered diagnostic dumps can deadlock manager UI reader threads in `pipe_write()`. SkiaVK stages raw dumps to `diagnostics.txt` on disk and passes bounded summaries to stdout.
+# Reset a tripped bootloop guard and re-enable the module
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh reset-guard"
 
+# Read or clear the bounded runtime log (/data/adb/skia_vulkan/skiavk.log)
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh logs"
+su -c "sh /data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh clear-logs"
+```
+
+Runtime configuration and state live in `/data/adb/skia_vulkan/` (`0700` directory, `0600` files) so upgrades keep your choices intact while `uninstall.sh` wipes the folder cleanly on removal. Existing v3.0.0 settings under `/data/adb/modules_config/skia_vulkan/` migrate automatically on first run.
+
+## Under the hood
+
+`customize.sh` blocks installation early on unsupported targets: Android 9 and older (`API < 29`), software CPU rasterizers (`swiftshader`, `lavapipe`, `pastel`, `ranchu`, `goldfish`), and ROMs without a hardware Vulkan HAL library or feature XML. It also writes `skip_mount` because SkiaVK needs zero `system/` overlay mounts.
+
+During early boot, `post-fs-data.sh` increments the incomplete-boot counter inside `/data/adb/skia_vulkan/state.env` using atomic POSIX directory locks (`mkdir`) and writes properties directly into memory with `resetprop -n`, bypassing `property_service` socket waits. It also stamps `/proc/sys/kernel/random/boot_id` into `applied.env` so the WebUI knows the exact configuration active on the running boot without false reboot prompts. Shader cache sweeps never run here; scanning `/data/data` before File-Based Encryption unlocks can stall boot past KernelSU's 10-second `post-fs-data` timeout, so cache purges only run post-unlock during live installs or on demand from the WebUI.
+
+Once Android finishes booting, `boot-completed.sh` and `service.sh` serialize through an audit lock, check whether late vendor init scripts reverted `debug.hwui.renderer` back to `skiagl`, re-apply your configured HWUI backend if needed, and disarm the strike counter back to `0/3`. We also scan `logcat -b crash` passively for `VK_ERROR_DEVICE_LOST` or pipeline cache faults and surface the last line in the WebUI telemetry card without killing the module over a random third-party game crash.
+
+## Building from source
+
+```sh
+make zip       # Build WebUI with Bun + Vite, package dist/SkiaVK-v4.0.0.zip, and validate
+make lint      # Run POSIX sh ShellCheck across all module scripts and lint WebUI sources
+make validate  # Run the root module package validator against module/
+make clean     # Clean dist/ and module/webroot/ build outputs
+```
 
 ## Requirements
 
-| Requirement | Details |
-|-------------|---------|
-| Android | 10.0+ (API 29 to API 36+) |
-| Graphics Driver | Hardware Vulkan HAL library (`vulkan.*.so`) |
-| Architecture | arm64, arm, x86_64, or x86 |
-| Root | KernelSU v0.6.0+, APatch v0.10.0+, or Magisk v20.4+ |
-
+| Component | Requirement |
+|---|---|
+| Android version | Android 10+ (API 29 through API 37+) |
+| Graphics HAL | Hardware Vulkan driver (`vulkan.*.so` or `android.hardware.vulkan` XML) |
+| Root solution | KernelSU, APatch, or Magisk v20.4+ |
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+Released under the [MIT License](LICENSE).

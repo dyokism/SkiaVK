@@ -1,8 +1,8 @@
 id=skia_vulkan
 name=SkiaVK
-version=3.0.0
-versionCode=300
+version=v4.0.0
+versionCode=400
 author=dyokism
 banner=https://raw.githubusercontent.com/dyokism/SkiaVK/main/vulkan.webp
-description=Force Skia Vulkan (skiavk) renderer with automatic bootloop protection.
-updateJson=https://raw.githubusercontent.com/dyokism/SkiaVK/main/module/update.json
+description=Enforce Skia Vulkan (skiavk) hardware UI pipeline with Material You 3 WebUI and 3-strike bootloop guard.
+updateJson=https://github.com/dyokism/SkiaVK/releases/latest/download/update.json

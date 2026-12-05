@@ -2,97 +2,69 @@
 # shellcheck disable=SC3043,SC1091
 
 MODDIR="${MODPATH:-${0%/*}}"
-if [ -f "$MODDIR/util.sh" ]; then
-    . "$MODDIR/util.sh"
+if [ -f "$MODDIR/scripts/common.sh" ]; then
+    . "$MODDIR/scripts/common.sh"
 else
-    abort "! Corrupted module package: util.sh is missing."
+    abort "! Corrupted package: scripts/common.sh missing."
 fi
 
 run_customize() {
     local api="${API:-0}"
-    [ "$api" -eq 0 ] && api=$(getprop ro.build.version.sdk 2>/dev/null)
-    api="${api:-0}"
+    [ "$api" -eq 0 ] 2>/dev/null && api=$(get_prop_clean ro.build.version.sdk)
+    case "$api" in ''|*[!0-9]*) api=0 ;; esac
 
-    # Android builds prior to API 29 (10) lack the Skia Vulkan pipeline in libhwui.
     if [ "$api" -lt 29 ]; then
-        abort "! Unsupported Android version: API $api detected (Requires Android 10+ / API 29+)."
+        abort "! Requires Android 10 (API 29) or higher (detected API $api)."
     fi
 
-    # Android 15/16 Skia Graphite check: avoids downgrading modern Graphite builds to legacy Ganesh.
-    local cur_hwui cur_re
-    cur_hwui=$(getprop debug.hwui.renderer 2>/dev/null)
-    cur_re=$(getprop debug.renderengine.backend 2>/dev/null)
-    if [ "$cur_hwui" = "skiagraphite" ] || [ "$cur_re" = "graphite" ]; then
-        ui_print "! Skia Graphite is already active."
-        ui_print "- Device runs modern Graphite pipeline; skipping legacy skiavk override."
-        return 0
-    fi
+    local mgr
+    mgr=$(detect_manager)
+    ui_print "- Root Manager: $mgr"
 
-    if [ "${APATCH:-}" = "true" ]; then
-        ui_print "- Root Manager: APatch"
-    elif [ "${KSU:-}" = "true" ]; then
-        ui_print "- Root Manager: KernelSU"
-    elif [ -n "${MAGISK_VER:-}" ]; then
-        ui_print "- Root Manager: Magisk ($MAGISK_VER)"
-    else
-        ui_print "- Root Manager: Unknown / Generic"
-    fi
-
-    setup_persistent_storage
-
-    # Reset boot counter on install so remnants from previous bootloop investigations do not immediately trip.
-    rm -f "$PERSISTENT/boot_state" "$PERSISTENT/skia_vulkan.log" "$PERSISTENT/guard_tripped" 2>/dev/null
-
-    # Preserves opt-in SurfaceFlinger preferences from older module versions without manual user re-entry.
-    if [ ! -f "$PERSISTENT/renderengine" ] && [ -f "$PERSISTENT/enable_renderengine" ]; then
-        mv -f "$PERSISTENT/enable_renderengine" "$PERSISTENT/renderengine" 2>/dev/null
-        chmod 600 "$PERSISTENT/renderengine" 2>/dev/null
-        ui_print "- Migrated RenderEngine configuration from legacy storage."
-    fi
-
-    ui_print "- Inspecting graphics subsystem..."
-
-    local vulkan_prop
-    vulkan_prop=$(getprop ro.hardware.vulkan 2>/dev/null)
-    vulkan_prop="${vulkan_prop%%[[:cntrl:]]}"
-    local vulkan_prop_lower
-    vulkan_prop_lower=$(printf '%s' "$vulkan_prop" | tr '[:upper:]' '[:lower:]')
-    case "$vulkan_prop_lower" in
+    local vk_prop vk_lower
+    vk_prop=$(get_prop_clean ro.hardware.vulkan)
+    vk_lower=$(printf '%s' "$vk_prop" | tr '[:upper:]' '[:lower:]')
+    case "$vk_lower" in
         *pastel*|*swiftshader*|*lvp*|*lavapipe*|*ranchu*|*goldfish*)
-            ui_print "[!] Error: Software Vulkan renderer ($vulkan_prop) is active."
-            abort "Software Vulkan is not supported by SkiaVK."
+            abort "! Software Vulkan emulator ($vk_prop) is not supported."
             ;;
     esac
 
-    local detected_driver=""
-    if command -v find_vulkan_driver >/dev/null 2>&1; then
-        detected_driver=$(find_vulkan_driver)
-    fi
-
-    if [ -n "$detected_driver" ]; then
-        ui_print "- Vulkan driver: ${detected_driver##*/}"
-    elif command -v has_vulkan_feature_xml >/dev/null 2>&1 && has_vulkan_feature_xml; then
-        ui_print "- Vulkan hardware feature declared in system permissions."
+    local driver
+    driver=$(find_vulkan_driver 2>/dev/null)
+    if [ -n "$driver" ]; then
+        ui_print "- Vulkan HAL: ${driver##*/}"
+    elif has_vulkan_feature_xml 2>/dev/null; then
+        ui_print "- Vulkan HAL: XML feature declared"
     else
-        ui_print " "
-        ui_print "[!] Error: Vulkan hardware driver was not detected on this device."
-        abort "Aborting installation to prevent system instability."
+        abort "! Hardware Vulkan driver not detected."
     fi
 
-    # Purging stale OpenGL shader and pipeline disk caches prevents Adreno vkCreatePipelineCache SEGV_ACCERR crashes.
-    find /data/user_de /data/data -type f \( -path "*/cache/*" -o -path "*/code_cache/*" \) \( -name "*shader*" -o -name "*pipeline*" \) ! -name "*.so" ! -name "*.pb" ! -name "*.apk" -delete >/dev/null 2>&1
-    touch "$PERSISTENT/.cache_purged" 2>/dev/null
-    ui_print "- Purged stale shader/pipeline caches for clean Vulkan initialization."
+    ensure_storage
+    rm -f "$TRIPPED_FILE" 2>/dev/null
+    save_state "0" "1" "normal" "none"
 
-    # Managers unpack archives using ambient umask settings; explicit chmod guarantees lifecycle scripts stay executable.
+    # Mountless module: skip overlayfs/Magic Mount overhead
+    touch "$MODPATH/skip_mount"
+
+    if [ "${BOOTMODE:-false}" = "true" ] && [ "$(get_prop_clean sys.boot_completed)" = "1" ]; then
+        local purged
+        purged=$(purge_shader_caches)
+        ui_print "- Purged ${purged:-0} stale shader/pipeline cache file(s)."
+    fi
+
     set_perm_recursive "$MODPATH" 0 0 0755 0644
-    [ -f "$MODPATH/service.sh" ] && set_perm "$MODPATH/service.sh" 0 0 0755
-    [ -f "$MODPATH/post-fs-data.sh" ] && set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
-    [ -f "$MODPATH/action.sh" ] && set_perm "$MODPATH/action.sh" 0 0 0755
-    [ -f "$MODPATH/uninstall.sh" ] && set_perm "$MODPATH/uninstall.sh" 0 0 0755
+    set_perm_recursive "$MODPATH/scripts" 0 0 0755 0755
+    for s in post-fs-data.sh service.sh boot-completed.sh action.sh uninstall.sh hotinstall.sh; do
+        [ -f "$MODPATH/$s" ] && set_perm "$MODPATH/$s" 0 0 0755
+    done
 
-    ui_print "- Bootloop guard configured."
-    ui_print "- Installation complete! Please reboot."
+    if [ "${KSU:-}" = "true" ]; then
+        export MODULE_HOT_INSTALL_REQUEST=true
+        export MODULE_HOT_RUN_SCRIPT=hotinstall.sh
+    fi
+
+    ui_print "- SkiaVK v4.0.0 ready. Open WebUI or reboot to apply."
 }
 
 run_customize
