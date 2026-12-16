@@ -64,7 +64,9 @@ run_customize() {
         export MODULE_HOT_RUN_SCRIPT=hotinstall.sh
     fi
 
-    ui_print "- SkiaVK v4.0.0 ready. Open WebUI or reboot to apply."
+    local ver
+    ver=$(grep -m1 '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2- | tr -d '\r\n')
+    ui_print "- SkiaVK ${ver:-v4.0.1} ready. Open WebUI or reboot to apply."
 }
 
 run_customize

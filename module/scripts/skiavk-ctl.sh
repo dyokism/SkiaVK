@@ -5,23 +5,28 @@ SCRIPT_DIR="${0%/*}"
 MODDIR="${SCRIPT_DIR%/*}"
 . "$SCRIPT_DIR/common.sh"
 
-json_escape() {
-    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g'
+je_set() {
+    JE="$1"
+    case "$JE" in
+        *\"*|*\\*|*'	'*) JE=$(printf '%s' "$JE" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g') ;;
+    esac
 }
 
-read_prop_field() {
-    local key="$1"
+read_prop_fields() {
+    PROP_VER="v4.0.1"
+    PROP_VC="401"
     local file="${MODDIR}/module.prop"
     local line=""
     [ -f "$file" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%"$CR_CHAR"}"
         case "$line" in
-            "${key}="*)
-                strip_ctrl "${line#*=}"
-                return 0
-                ;;
+            version=*) PROP_VER="${line#*=}" ;;
+            versionCode=*) PROP_VC="${line#*=}" ;;
         esac
     done < "$file"
+    [ -z "$PROP_VER" ] && PROP_VER="v4.0.1"
+    case "$PROP_VC" in ''|*[!0-9]*) PROP_VC="401" ;; esac
 }
 
 emit_status_json() {
@@ -29,12 +34,12 @@ emit_status_json() {
     load_config
     load_state
     load_applied
+    resolve_resetprop 2>/dev/null || true
 
     local ver vc mgr model soc sdk android_rel
-    ver=$(read_prop_field "version")
-    vc=$(read_prop_field "versionCode")
-    [ -z "$ver" ] && ver="v4.0.0"
-    case "$vc" in ''|*[!0-9]*) vc="400" ;; esac
+    read_prop_fields
+    ver="$PROP_VER"
+    vc="$PROP_VC"
     mgr=$(detect_manager)
 
     model=$(get_prop_clean ro.product.model)
@@ -58,8 +63,10 @@ emit_status_json() {
     ro_hwui_vk=$(get_prop_clean ro.hwui.use_vulkan)
 
     local live_hwui live_re graphite_prop is_graphite="false"
-    live_hwui=$(strip_ctrl "$(resetprop_cmd debug.hwui.renderer 2>/dev/null || get_prop_clean debug.hwui.renderer)")
-    live_re=$(strip_ctrl "$(resetprop_cmd debug.renderengine.backend 2>/dev/null || get_prop_clean debug.renderengine.backend)")
+    live_hwui=$(resetprop_cmd debug.hwui.renderer 2>/dev/null || getprop debug.hwui.renderer 2>/dev/null)
+    live_hwui="${live_hwui%"$CR_CHAR"}"
+    live_re=$(resetprop_cmd debug.renderengine.backend 2>/dev/null || getprop debug.renderengine.backend 2>/dev/null)
+    live_re="${live_re%"$CR_CHAR"}"
     graphite_prop=$(get_prop_clean debug.renderengine.graphite)
     if [ "$live_re" = "graphite" ] || [ "$graphite_prop" = "true" ] || [ "$graphite_prop" = "1" ]; then
         is_graphite="true"
@@ -102,35 +109,32 @@ emit_status_json() {
     local app_bp="${APPLIED_BP:-1}"
     case "$app_bp" in 0|1) ;; *) app_bp="1" ;; esac
 
-    printf '{'
-    printf '"version":"%s",' "$(json_escape "$ver")"
-    printf '"versionCode":%s,' "$vc"
-    printf '"manager":"%s",' "$(json_escape "$mgr")"
-    printf '"deviceModel":"%s",' "$(json_escape "$model")"
-    printf '"soc":"%s",' "$(json_escape "$soc")"
-    printf '"sdk":"%s",' "$(json_escape "$sdk")"
-    printf '"androidRelease":"%s",' "$(json_escape "$android_rel")"
-    printf '"driverPath":"%s",' "$(json_escape "${driver_path:-none}")"
-    printf '"driverName":"%s",' "$(json_escape "$driver_name")"
-    printf '"roHardwareVulkan":"%s",' "$(json_escape "${ro_vk:-unset}")"
-    printf '"roHwuiUseVulkan":"%s",' "$(json_escape "${ro_hwui_vk:-unset}")"
-    printf '"liveHwui":"%s",' "$(json_escape "${live_hwui:-default}")"
-    printf '"liveRenderEngine":"%s",' "$(json_escape "${live_re:-default}")"
-    printf '"isGraphiteNative":%s,' "$is_graphite"
-    printf '"cfgHwuiMode":"%s",' "$(json_escape "$HWUI_MODE")"
-    printf '"cfgReMode":"%s",' "$(json_escape "$RE_MODE")"
-    printf '"cfgSfBackpressure":%s,' "$SF_BACKPRESSURE"
-    printf '"appliedOnBoot":%s,' "$applied_on_boot"
-    printf '"appliedHwui":"%s",' "$(json_escape "${APPLIED_HWUI:-}")"
-    printf '"appliedRe":"%s",' "$(json_escape "${APPLIED_RE:-}")"
-    printf '"appliedBp":%s,' "$app_bp"
-    printf '"needsReboot":%s,' "$needs_reboot"
-    printf '"guardStatus":"%s",' "$(json_escape "$GUARD_STATUS")"
-    printf '"guardTripped":%s,' "$guard_tripped"
-    printf '"moduleDisabled":%s,' "$mod_disabled"
-    printf '"bootCounter":%s,' "$BOOT_COUNTER"
-    printf '"lastCrashSummary":"%s"' "$(json_escape "$LAST_CRASH_SUMMARY")"
-    printf '}\n'
+    local JE="" e_ver e_mgr e_model e_soc e_sdk e_rel e_dpath e_dname e_rovk e_rohwui e_lhwui e_lre e_chwui e_cre e_ahwui e_are e_guard e_crash
+    je_set "$ver"; e_ver="$JE"
+    je_set "$mgr"; e_mgr="$JE"
+    je_set "$model"; e_model="$JE"
+    je_set "$soc"; e_soc="$JE"
+    je_set "$sdk"; e_sdk="$JE"
+    je_set "$android_rel"; e_rel="$JE"
+    je_set "${driver_path:-none}"; e_dpath="$JE"
+    je_set "$driver_name"; e_dname="$JE"
+    je_set "${ro_vk:-unset}"; e_rovk="$JE"
+    je_set "${ro_hwui_vk:-unset}"; e_rohwui="$JE"
+    je_set "${live_hwui:-default}"; e_lhwui="$JE"
+    je_set "${live_re:-default}"; e_lre="$JE"
+    je_set "$HWUI_MODE"; e_chwui="$JE"
+    je_set "$RE_MODE"; e_cre="$JE"
+    je_set "${APPLIED_HWUI:-}"; e_ahwui="$JE"
+    je_set "${APPLIED_RE:-}"; e_are="$JE"
+    je_set "$GUARD_STATUS"; e_guard="$JE"
+    je_set "$LAST_CRASH_SUMMARY"; e_crash="$JE"
+
+    printf '{"version":"%s","versionCode":%s,"manager":"%s","deviceModel":"%s","soc":"%s","sdk":"%s","androidRelease":"%s","driverPath":"%s","driverName":"%s","roHardwareVulkan":"%s","roHwuiUseVulkan":"%s","liveHwui":"%s","liveRenderEngine":"%s","isGraphiteNative":%s,"cfgHwuiMode":"%s","cfgReMode":"%s","cfgSfBackpressure":%s,"appliedOnBoot":%s,"appliedHwui":"%s","appliedRe":"%s","appliedBp":%s,"needsReboot":%s,"guardStatus":"%s","guardTripped":%s,"moduleDisabled":%s,"bootCounter":%s,"lastCrashSummary":"%s"}\n' \
+        "$e_ver" "$vc" "$e_mgr" "$e_model" "$e_soc" "$e_sdk" "$e_rel" \
+        "$e_dpath" "$e_dname" "$e_rovk" "$e_rohwui" "$e_lhwui" "$e_lre" \
+        "$is_graphite" "$e_chwui" "$e_cre" "$SF_BACKPRESSURE" "$applied_on_boot" \
+        "$e_ahwui" "$e_are" "$app_bp" "$needs_reboot" "$e_guard" \
+        "$guard_tripped" "$mod_disabled" "$BOOT_COUNTER" "$e_crash"
 }
 
 cmd="${1:-status}"
@@ -152,7 +156,8 @@ case "$cmd" in
         save_config
         log_info "config updated via ctl: hwui=${HWUI_MODE}, re=${RE_MODE}, bp=${SF_BACKPRESSURE}"
         update_card_description
-        emit_status_json
+        printf '{"ok":true,"cfgHwuiMode":"%s","cfgReMode":"%s","cfgSfBackpressure":%s}\n' \
+            "$HWUI_MODE" "$RE_MODE" "$SF_BACKPRESSURE"
         ;;
     purge-cache)
         ensure_storage
@@ -189,17 +194,27 @@ case "$cmd" in
         printf '{"ok":true}\n'
         ;;
     monet)
-        raw=$(settings get secure theme_customization_overlay_packages 2>/dev/null)
-        seed=$(printf '%s' "$raw" | sed -n 's/.*"android.theme.customization.system_palette":"\([0-9a-fA-F]\{6,8\}\)".*/\1/p')
-        if [ -z "$seed" ]; then
-            seed=$(printf '%s' "$raw" | sed -n 's/.*"android.theme.customization.accent_color":"\([0-9a-fA-F]\{6,8\}\)".*/\1/p')
+        raw=$(settings get secure theme_customization_overlay_packages 2>/dev/null || true)
+        seed=""
+        style="TONAL_SPOT"
+        if [ -n "$raw" ] && [ "$raw" != "null" ]; then
+            seed=$(printf '%s' "$raw" | sed -n 's/.*"android\.theme\.customization\.system_palette":"\([^"]*\)".*/\1/p')
+            [ -z "$seed" ] && seed=$(printf '%s' "$raw" | sed -n 's/.*"android\.theme\.customization\.accent_color":"\([^"]*\)".*/\1/p')
+            parsed_style=$(printf '%s' "$raw" | sed -n 's/.*"android\.theme\.customization\.theme_style":"\([^"]*\)".*/\1/p')
+            [ -n "$parsed_style" ] && style="$parsed_style"
         fi
+        seed="${seed#\#}"
         case "${#seed}" in
             8) seed="${seed#??}" ;;
         esac
-        style=$(printf '%s' "$raw" | sed -n 's/.*"android.theme.customization.theme_style":"\([A-Z_]*\)".*/\1/p')
-        [ -z "$style" ] && style="TONAL_SPOT"
-        printf '{"seed":"%s","style":"%s"}\n' "$(json_escape "$seed")" "$(json_escape "$style")"
+        case "$seed" in
+            [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+            *) seed="" ;;
+        esac
+        JE=""
+        je_set "$seed"; esc_seed="$JE"
+        je_set "$style"; esc_style="$JE"
+        printf '{"seed":"%s","style":"%s"}\n' "$esc_seed" "$esc_style"
         ;;
     reboot)
         log_info "reboot requested via ctl."

@@ -6,4 +6,5 @@ MODDIR="${0%/*}"
 
 ensure_storage
 update_card_description
-log_info "hotinstall.sh: SkiaVK v4.0.0 activated rebootlessly."
+ver=$(grep -m1 '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2- | tr -d '\r\n')
+log_info "hotinstall.sh: SkiaVK ${ver:-v4.0.1} activated rebootlessly."

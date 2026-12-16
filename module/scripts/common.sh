@@ -10,11 +10,14 @@ CONFIG_FILE="${PERSISTENT_DIR}/config.env"
 STATE_FILE="${PERSISTENT_DIR}/state.env"
 APPLIED_FILE="${PERSISTENT_DIR}/applied.env"
 LOG_FILE="${PERSISTENT_DIR}/skiavk.log"
+DESC_CACHE_FILE="${PERSISTENT_DIR}/last_desc"
 LOCK_DIR="${PERSISTENT_DIR}/state.lock"
 AUDIT_LOCK="${PERSISTENT_DIR}/audit.lock"
 TRIPPED_FILE="${PERSISTENT_DIR}/guard_tripped"
 
 RESETPROP_BIN=""
+STORAGE_READY="0"
+CR_CHAR=$(printf '\r')
 
 HWUI_MODE="skiavk"
 RE_MODE="off"
@@ -32,24 +35,32 @@ APPLIED_BP=""
 
 detect_manager() {
     if [ "${KSU:-}" = "true" ] || [ -x /data/adb/ksu/bin/ksud ]; then
-        printf '%s\n' "KernelSU"
+        echo "KernelSU"
     elif [ "${APATCH:-}" = "true" ] || [ -x /data/adb/ap/bin/apd ]; then
-        printf '%s\n' "APatch"
+        echo "APatch"
     elif [ -n "${MAGISK_VER_CODE:-}" ] || [ -n "${MAGISK_VER:-}" ] || [ -d /data/adb/magisk ]; then
-        printf '%s\n' "Magisk"
+        echo "Magisk"
     else
-        printf '%s\n' "Unknown"
+        echo "Unknown"
     fi
 }
 
 strip_ctrl() {
-    printf '%s' "$1" | tr -d '\r\n[:cntrl:]'
+    local val="${1%"$CR_CHAR"}"
+    case "$val" in
+        *[[:cntrl:]]*) printf '%s' "$val" | tr -d '\r\n[:cntrl:]' ;;
+        *) printf '%s' "$val" ;;
+    esac
 }
 
 get_prop_clean() {
     local val
     val=$(getprop "$1" 2>/dev/null)
-    strip_ctrl "$val"
+    val="${val%"$CR_CHAR"}"
+    case "$val" in
+        *[[:cntrl:]]*) printf '%s' "$val" | tr -d '\r\n[:cntrl:]' ;;
+        *) echo "$val" ;;
+    esac
 }
 
 resolve_resetprop() {
@@ -91,9 +102,9 @@ get_uptime() {
     if [ -f /proc/uptime ]; then
         local up rest
         read -r up rest < /proc/uptime 2>/dev/null
-        printf '%ss' "${up%%.*}"
+        echo "${up%%.*}s"
     else
-        date "+%Y-%m-%d %H:%M:%S" 2>/dev/null || printf '0s'
+        date "+%Y-%m-%d %H:%M:%S" 2>/dev/null || echo '0s'
     fi
 }
 
@@ -102,7 +113,8 @@ get_boot_id() {
     if [ -r /proc/sys/kernel/random/boot_id ]; then
         read -r bid < /proc/sys/kernel/random/boot_id 2>/dev/null
     fi
-    strip_ctrl "$bid"
+    bid="${bid%"$CR_CHAR"}"
+    echo "$bid"
 }
 
 load_applied() {
@@ -113,7 +125,10 @@ load_applied() {
     [ -f "$APPLIED_FILE" ] || return 0
     local line
     while IFS= read -r line || [ -n "$line" ]; do
-        line=$(strip_ctrl "$line")
+        line="${line%"$CR_CHAR"}"
+        case "$line" in
+            *[[:cntrl:]]*) line=$(printf '%s' "$line" | tr -d '\r\n[:cntrl:]') ;;
+        esac
         case "$line" in
             APPLIED_BOOT_ID=*) APPLIED_BOOT_ID="${line#*=}" ;;
             APPLIED_HWUI=*) APPLIED_HWUI="${line#*=}" ;;
@@ -137,10 +152,11 @@ save_applied() {
 }
 
 ensure_storage() {
+    [ "$STORAGE_READY" = "1" ] && return 0
     if [ ! -d "$PERSISTENT_DIR" ]; then
         mkdir -p "$PERSISTENT_DIR" 2>/dev/null || true
+        chmod 700 "$PERSISTENT_DIR" 2>/dev/null || true
     fi
-    chmod 700 "$PERSISTENT_DIR" 2>/dev/null || true
 
     # Migrate legacy v3.0.0 storage from /data/adb/modules_config/skia_vulkan
     if [ -d "$LEGACY_CONFIG_DIR" ]; then
@@ -173,16 +189,21 @@ ensure_storage() {
         save_config
     fi
 
-    # Cap log file at 64KB to keep WebUI reads fast
-    if [ -f "$LOG_FILE" ]; then
-        local sz
-        sz=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' \t\r\n')
-        case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
-        if [ "$sz" -gt 65536 ]; then
-            local tmp_log="${LOG_FILE}.tmp.$$"
-            tail -c 32768 "$LOG_FILE" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$LOG_FILE" 2>/dev/null
-            rm -f "$tmp_log" 2>/dev/null
-        fi
+    STORAGE_READY="1"
+}
+
+rotate_log_if_needed() {
+    [ -f "$LOG_FILE" ] || return 0
+    local sz
+    sz=$(wc -c < "$LOG_FILE" 2>/dev/null)
+    # shellcheck disable=SC2086
+    set -- $sz
+    sz="${1:-0}"
+    case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+    if [ "$sz" -gt 65536 ]; then
+        local tmp_log="${LOG_FILE}.tmp.$$"
+        tail -c 32768 "$LOG_FILE" > "$tmp_log" 2>/dev/null && mv -f "$tmp_log" "$LOG_FILE" 2>/dev/null
+        rm -f "$tmp_log" 2>/dev/null
         chmod 600 "$LOG_FILE" 2>/dev/null || true
     fi
 }
@@ -192,10 +213,15 @@ log_msg() {
     local prio="$2"
     shift 2
     ensure_storage
+    rotate_log_if_needed
     local ts msg
     ts=$(get_uptime)
     msg="[${ts}][${MODID}][${level}]: $*"
     [ -w /dev/kmsg ] && printf '<%s>%s\n' "$prio" "$msg" > /dev/kmsg 2>/dev/null || true
+    if [ ! -f "$LOG_FILE" ]; then
+        : > "$LOG_FILE" 2>/dev/null || true
+        chmod 600 "$LOG_FILE" 2>/dev/null || true
+    fi
     printf '%s\n' "$msg" >> "$LOG_FILE" 2>/dev/null || true
 }
 
@@ -229,7 +255,10 @@ load_config() {
     [ -f "$CONFIG_FILE" ] || return 0
     local line
     while IFS= read -r line || [ -n "$line" ]; do
-        line=$(strip_ctrl "$line")
+        line="${line%"$CR_CHAR"}"
+        case "$line" in
+            *[[:cntrl:]]*) line=$(printf '%s' "$line" | tr -d '\r\n[:cntrl:]') ;;
+        esac
         case "$line" in
             HWUI_MODE=*) HWUI_MODE="${line#*=}" ;;
             RE_MODE=*) RE_MODE="${line#*=}" ;;
@@ -260,7 +289,10 @@ load_state() {
     [ -f "$STATE_FILE" ] || return 0
     local line
     while IFS= read -r line || [ -n "$line" ]; do
-        line=$(strip_ctrl "$line")
+        line="${line%"$CR_CHAR"}"
+        case "$line" in
+            *[[:cntrl:]]*) line=$(printf '%s' "$line" | tr -d '\r\n[:cntrl:]') ;;
+        esac
         case "$line" in
             BOOT_COUNTER=*) BOOT_COUNTER="${line#*=}" ;;
             COMPLETED_FLAG=*) COMPLETED_FLAG="${line#*=}" ;;
@@ -309,24 +341,42 @@ update_card_description() {
         fi
     fi
 
+    local prev=""
+    if [ -r "$DESC_CACHE_FILE" ]; then
+        IFS= read -r prev < "$DESC_CACHE_FILE" 2>/dev/null || true
+    fi
+    [ "$prev" = "$desc" ] && return 0
+
     # KernelSU native card override (requires KSU_MODULE when called outside ksud)
+    local ksu_bin=""
     if [ -x /data/adb/ksu/bin/ksud ]; then
-        KSU_MODULE="$MODID" /data/adb/ksu/bin/ksud module config set override.description "$desc" >/dev/null 2>&1 || true
+        ksu_bin="/data/adb/ksu/bin/ksud"
     elif command -v ksud >/dev/null 2>&1; then
-        KSU_MODULE="$MODID" ksud module config set override.description "$desc" >/dev/null 2>&1 || true
+        ksu_bin="$(command -v ksud)"
+    fi
+    if [ -n "$ksu_bin" ]; then
+        if KSU_MODULE="$MODID" "$ksu_bin" module config set override.description "$desc" >/dev/null 2>&1; then
+            printf '%s\n' "$desc" > "$DESC_CACHE_FILE" 2>/dev/null || true
+            chmod 600 "$DESC_CACHE_FILE" 2>/dev/null || true
+            return 0
+        fi
     fi
 
-    # Atomic module.prop update for Magisk / APatch / MMRL / ksud module list
+    # Atomic module.prop update for Magisk / APatch / MMRL fallback
     local prop_file="${MODDIR}/module.prop"
-    [ -f "$prop_file" ] || return 0
-    local tmp_file="${prop_file}.tmp.$$"
-    if grep -v '^description=' "$prop_file" > "$tmp_file" 2>/dev/null; then
-        printf 'description=%s\n' "$desc" >> "$tmp_file"
-        chmod 644 "$tmp_file" 2>/dev/null || true
-        chcon --reference="$prop_file" "$tmp_file" 2>/dev/null || true
-        mv -f "$tmp_file" "$prop_file" 2>/dev/null || { cp -f "$tmp_file" "$prop_file" && rm -f "$tmp_file"; }
+    if [ -f "$prop_file" ]; then
+        local tmp_file="${prop_file}.tmp.$$"
+        if grep -v '^description=' "$prop_file" > "$tmp_file" 2>/dev/null; then
+            printf 'description=%s\n' "$desc" >> "$tmp_file"
+            chmod 644 "$tmp_file" 2>/dev/null || true
+            chcon --reference="$prop_file" "$tmp_file" 2>/dev/null || true
+            mv -f "$tmp_file" "$prop_file" 2>/dev/null || { cp -f "$tmp_file" "$prop_file" && rm -f "$tmp_file"; }
+        fi
+        rm -f "$tmp_file" 2>/dev/null
     fi
-    rm -f "$tmp_file" 2>/dev/null
+
+    printf '%s\n' "$desc" > "$DESC_CACHE_FILE" 2>/dev/null || true
+    chmod 600 "$DESC_CACHE_FILE" 2>/dev/null || true
 }
 
 find_vulkan_driver() {
@@ -345,13 +395,12 @@ find_vulkan_driver() {
         /vendor/lib64/egl/vulkan.*.so \
         /vendor/lib/egl/vulkan.*.so; do
         if [ -f "$lib" ]; then
-            lib_lower=$(printf '%s' "$lib" | tr '[:upper:]' '[:lower:]')
-            case "$lib_lower" in
-                *pastel*|*swiftshader*|*lvp*|*lavapipe*|*ranchu*|*goldfish*)
+            case "$lib" in
+                *[Pp][Aa][Ss][Tt][Ee][Ll]*|*[Ss][Ww][Ii][Ff][Tt][Ss][Hh][Aa][Dd][Ee][Rr]*|*[Ll][Vv][Pp]*|*[Ll][Aa][Vv][Aa][Pp][Ii][Pp][Ee]*|*[Rr][Aa][Nn][Cc][Hh][Uu]*|*[Gg][Oo][Ll][Dd][Ff][Ii][Ss][Hh]*)
                     continue
                     ;;
             esac
-            printf '%s\n' "$lib"
+            echo "$lib"
             return 0
         fi
     done

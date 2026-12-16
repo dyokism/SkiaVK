@@ -14,6 +14,7 @@ import {
   getCachedBootState,
   purgeShaderCache,
   resetBootloopGuard,
+  saveStatusCache,
   showToast,
   triggerReboot,
 } from './bridge';
@@ -53,6 +54,8 @@ window.addEventListener(
   { passive: true },
 );
 
+let logsRefreshTimer = 0;
+
 const pager = initPager(
   document.getElementById('pages-viewport')!,
   document.getElementById('pages')!,
@@ -60,6 +63,18 @@ const pager = initPager(
   document.getElementById('nav-indicator')!,
   (page) => {
     state.activePage = page;
+    window.clearTimeout(logsRefreshTimer);
+    if (page === 'logs') {
+      logsRefreshTimer = window.setTimeout(() => {
+        if (state.activePage !== 'logs') return;
+        void fetchLogs()
+          .then((l) => {
+            state.logs = l;
+            patchDom(state);
+          })
+          .catch(() => undefined);
+      }, 360);
+    }
   },
 );
 
@@ -85,6 +100,13 @@ async function refreshAll(): Promise<void> {
 
 function applyOptimisticConfig(hwui: HwuiMode, re: ReMode, bp: 0 | 1): void {
   if (!state.status) return;
+  if (
+    state.status.cfgHwuiMode === hwui &&
+    state.status.cfgReMode === re &&
+    state.status.cfgSfBackpressure === bp
+  ) {
+    return;
+  }
   const needsReboot = computeNeedsReboot(state.status, hwui, re, bp);
 
   state.status = {
@@ -94,28 +116,35 @@ function applyOptimisticConfig(hwui: HwuiMode, re: ReMode, bp: 0 | 1): void {
     cfgSfBackpressure: bp,
     needsReboot,
   };
-  state.bannerMessage = state.status.needsReboot
-    ? 'Configuration saved. Reboot to apply changes.'
-    : 'Configuration saved.';
-  state.bannerTone = state.status.needsReboot ? 'warn' : 'info';
   patchDom(state);
+  showToast(needsReboot ? 'Saved. Reboot to apply.' : 'Settings saved');
 
   enqueueConfigSave(
     hwui,
     re,
     bp,
-    (synced) => {
-      state.status = synced;
+    (saved) => {
+      if (!state.status) return;
+      state.status = {
+        ...state.status,
+        cfgHwuiMode: saved.cfgHwuiMode,
+        cfgReMode: saved.cfgReMode,
+        cfgSfBackpressure: saved.cfgSfBackpressure,
+        needsReboot: computeNeedsReboot(
+          state.status,
+          saved.cfgHwuiMode,
+          saved.cfgReMode,
+          saved.cfgSfBackpressure,
+        ),
+      };
+      saveStatusCache(state.status);
       patchDom(state);
-      void fetchLogs().then((l) => {
-        state.logs = l;
-        patchDom(state);
-      });
     },
     (err) => {
       state.bannerMessage = err instanceof Error ? err.message : String(err);
       state.bannerTone = 'error';
       patchDom(state);
+      void refreshAll();
     },
   );
 }

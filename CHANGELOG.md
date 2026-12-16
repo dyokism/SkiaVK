@@ -2,6 +2,18 @@
 
 All notable changes to SkiaVK are documented in this file.
 
+## [v4.0.1] - 2026-12-16
+
+### Changed
+- Cut `skiavk-ctl.sh` status latency by ~6x on Android `mksh` by eliminating redundant `tr`/`sed`/`/system/bin/printf` forks, caching `resetprop` resolution, and emitting status JSON in a single `printf` call.
+- Switched `set-config` to return a lightweight acknowledgment instead of re-querying static hardware properties, and deferred WebUI config saves (`340ms`) until after the toggle pill animation settles.
+- Replaced the layout-shifting top banner on WebUI config saves with native toast feedback (reboot status remains on the Home card), avoided redundant `fetchLogs()` calls on toggle, and cached unchanged DOM icons.
+- Added diff-only caching (`last_desc`) to `update_card_description` and skipped fallback `module.prop` rewrites when `ksud module config` succeeds.
+- Read module version dynamically from `module.prop` in `customize.sh` and `hotinstall.sh`.
+
+### Fixed
+- Fixed `monet` palette seed parsing in `skiavk-ctl.sh` when Android stores color values with a leading `#` prefix.
+
 ## [v4.0.0] - 2026-12-05
 
 ### Added

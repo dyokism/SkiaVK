@@ -7,8 +7,8 @@ const STATUS_CACHE_KEY = 'skiavk_status_cache';
 const LOGS_CACHE_KEY = 'skiavk_logs_cache';
 
 const PREVIEW_STATUS: SkiaVkStatus = {
-  version: 'v4.0.0',
-  versionCode: 400,
+  version: 'v4.0.1',
+  versionCode: 401,
   manager: 'KernelSU',
   deviceModel: 'SM-S911B',
   soc: 'kalama',
@@ -45,6 +45,7 @@ let previewLogs = [
 
 let pendingCfg: { hwui: HwuiMode; re: ReMode; bp: 0 | 1 } | null = null;
 let cfgQueueRunning = false;
+let cfgSaveTimer = 0;
 
 export function getCachedBootState(): { status: SkiaVkStatus | null; logs: string } {
   try {
@@ -59,7 +60,7 @@ export function getCachedBootState(): { status: SkiaVkStatus | null; logs: strin
   }
 }
 
-function saveStatusCache(status: SkiaVkStatus): void {
+export function saveStatusCache(status: SkiaVkStatus): void {
   try {
     localStorage.setItem(STATUS_CACHE_KEY, JSON.stringify(status));
   } catch {
@@ -129,7 +130,7 @@ export async function updateConfig(
   hwui: HwuiMode,
   re: ReMode,
   backpressure: 0 | 1,
-): Promise<SkiaVkStatus> {
+): Promise<{ cfgHwuiMode: HwuiMode; cfgReMode: ReMode; cfgSfBackpressure: 0 | 1 }> {
   if (!isManagerWebView()) {
     previewState = {
       ...previewState,
@@ -138,39 +139,54 @@ export async function updateConfig(
       cfgSfBackpressure: backpressure,
       needsReboot: computeNeedsReboot(previewState, hwui, re, backpressure),
     };
-    return { ...previewState };
+    return { cfgHwuiMode: hwui, cfgReMode: re, cfgSfBackpressure: backpressure };
   }
   const raw = await runCtl(`set-config "${hwui}" "${re}" "${backpressure}"`);
-  const parsed = JSON.parse(raw) as SkiaVkStatus;
-  saveStatusCache(parsed);
-  return parsed;
+  const parsed = JSON.parse(raw) as {
+    ok?: boolean;
+    error?: string;
+    cfgHwuiMode?: HwuiMode;
+    cfgReMode?: ReMode;
+    cfgSfBackpressure?: 0 | 1;
+  };
+  if (parsed.ok === false) throw new Error(parsed.error || 'Config save failed');
+  return {
+    cfgHwuiMode: parsed.cfgHwuiMode ?? hwui,
+    cfgReMode: parsed.cfgReMode ?? re,
+    cfgSfBackpressure: parsed.cfgSfBackpressure ?? backpressure,
+  };
 }
 
 export function enqueueConfigSave(
   hwui: HwuiMode,
   re: ReMode,
   bp: 0 | 1,
-  onSynced: (status: SkiaVkStatus) => void,
+  onSynced: (saved: { cfgHwuiMode: HwuiMode; cfgReMode: ReMode; cfgSfBackpressure: 0 | 1 }) => void,
   onError: (err: unknown) => void,
 ): void {
   pendingCfg = { hwui, re, bp };
   if (cfgQueueRunning) return;
-  cfgQueueRunning = true;
+  window.clearTimeout(cfgSaveTimer);
+  cfgSaveTimer = window.setTimeout(() => {
+    cfgSaveTimer = 0;
+    if (cfgQueueRunning || !pendingCfg) return;
+    cfgQueueRunning = true;
 
-  void (async () => {
-    try {
-      while (pendingCfg) {
-        const next = pendingCfg;
-        pendingCfg = null;
-        const synced = await updateConfig(next.hwui, next.re, next.bp);
-        if (!pendingCfg) onSynced(synced);
+    void (async () => {
+      try {
+        while (pendingCfg) {
+          const next = pendingCfg;
+          pendingCfg = null;
+          const synced = await updateConfig(next.hwui, next.re, next.bp);
+          if (!pendingCfg) onSynced(synced);
+        }
+      } catch (err) {
+        onError(err);
+      } finally {
+        cfgQueueRunning = false;
       }
-    } catch (err) {
-      onError(err);
-    } finally {
-      cfgQueueRunning = false;
-    }
-  })();
+    })();
+  }, 340);
 }
 
 export async function purgeShaderCache(): Promise<number> {
