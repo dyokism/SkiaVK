@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -30,38 +30,24 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Stamp module.prop & Resolve Metadata
+      - name: Validate module.prop & Resolve Metadata
         id: meta
         run: |
-          TAG="${GITHUB_REF_NAME}"
           MOD_ID="$(grep -m1 '^id=' module/module.prop | cut -d= -f2- | tr -d '\r')"
-          RAW_VC="$(grep -m1 '^versionCode=' module/module.prop | cut -d= -f2- | tr -d '\r')"
-          case "$RAW_VC" in ''|*[!0-9]*) RAW_VC=400 ;; esac
-          RAW_VER="$(grep -m1 '^version=' module/module.prop | cut -d= -f2- | tr -d '\r')"
-          VERSION="${TAG:-$RAW_VER}"
-          CLEAN_VER="${VERSION#v}"
-          VERSION_CODE="$RAW_VC"
-          if printf '%s' "$CLEAN_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            IFS='.' read -r V_MAJ V_MIN V_PAT <<EOF
-          $CLEAN_VER
-          EOF
-            V_MAJ="$(printf '%s' "$V_MAJ" | tr -d ' ')"
-            SEMVER_VC=$(( V_MAJ * 100 + V_MIN * 10 + V_PAT ))
-            [ "$SEMVER_VC" -gt "$VERSION_CODE" ] && VERSION_CODE="$SEMVER_VC"
-          fi
+          VERSION="$(grep -m1 '^version=' module/module.prop | cut -d= -f2- | tr -d '\r')"
+          VERSION_CODE="$(grep -m1 '^versionCode=' module/module.prop | cut -d= -f2- | tr -d '\r')"
+          UPDATE_JSON="$(grep -m1 '^updateJson=' module/module.prop | cut -d= -f2- | tr -d '\r')"
 
-          tmp="$(mktemp)"
-          awk -v ver="${VERSION}" \
-              -v vc="${VERSION_CODE}" \
-              -v ujson="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update.json" '
-            BEGIN { has_u=0 }
-            /^version=/     { print "version=" ver; next }
-            /^versionCode=/ { print "versionCode=" vc; next }
-            /^updateJson=/  { print "updateJson=" ujson; has_u=1; next }
-            { print }
-            END { if (!has_u) print "updateJson=" ujson }
-          ' module/module.prop > "$tmp"
-          mv -f "$tmp" module/module.prop
+          [ -n "$MOD_ID" ] || { echo "::error::module.prop missing id="; exit 1; }
+          [ -n "$VERSION" ] || { echo "::error::module.prop missing version="; exit 1; }
+          case "$VERSION_CODE" in
+            ''|0|*[!0-9]*) echo "::error::module.prop versionCode must be a positive integer (got: '$VERSION_CODE')"; exit 1 ;;
+          esac
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "$VERSION" ]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' does not match module.prop version='${VERSION}'"
+            exit 1
+          fi
+          [ -n "$UPDATE_JSON" ] || { echo "::error::module.prop missing updateJson="; exit 1; }
 
           ZIP_NAME="SkiaVK-${VERSION}.zip"
           echo "mod_id=${MOD_ID}" >> "$GITHUB_OUTPUT"
@@ -99,8 +85,9 @@ jobs:
           [ -s release_notes.md ] || echo "Automated release ${{ steps.meta.outputs.version }}" > release_notes.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ steps.meta.outputs.version }}
           name: SkiaVK ${{ steps.meta.outputs.version }}
           files: |
             ${{ steps.meta.outputs.zip_name }}
